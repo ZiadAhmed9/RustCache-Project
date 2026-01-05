@@ -1,0 +1,8 @@
+[package]
+name = "rustcache"
+version = "0.1.0"
+edition = "2021"
+description = "A high-performance, thread-safe, in-memory caching library"
+license = "MIT"
+
+[dependencies]
