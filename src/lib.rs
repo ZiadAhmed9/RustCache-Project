@@ -1,1 +1,3 @@
 //! RustCache - A high-performance in-memory caching library for Rust.
+
+pub mod entry;
