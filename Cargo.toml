@@ -6,3 +6,4 @@ description = "A high-performance, thread-safe, in-memory caching library"
 license = "MIT"
 
 [dependencies]
+thiserror = "1.0"
