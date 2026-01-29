@@ -5,8 +5,8 @@ use super::EvictionPolicy;
 
 /// Least Recently Used eviction policy.
 ///
-/// Tracks access order and evicts the entry that was accessed
-/// least recently when the cache is full.
+/// Tracks access recency and evicts the entry that was accessed
+/// least recently when the cache reaches capacity.
 #[derive(Debug)]
 pub struct LruPolicy<K> {
     order: Vec<K>,
@@ -14,10 +14,24 @@ pub struct LruPolicy<K> {
 }
 
 impl<K: Hash + Eq + Clone> LruPolicy<K> {
+    /// Creates a new empty LRU policy.
     pub fn new() -> Self {
         Self {
             order: Vec::new(),
             positions: HashMap::new(),
+        }
+    }
+
+    fn move_to_back(&mut self, key: &K) {
+        if let Some(&pos) = self.positions.get(key) {
+            let k = self.order.remove(pos);
+            // Update positions for all shifted elements
+            for (i, existing) in self.order.iter().enumerate().skip(pos) {
+                self.positions.insert(existing.clone(), i);
+            }
+            let new_pos = self.order.len();
+            self.order.push(k);
+            self.positions.insert(key.clone(), new_pos);
         }
     }
 }
@@ -29,8 +43,8 @@ impl<K: Hash + Eq + Clone> Default for LruPolicy<K> {
 }
 
 impl<K: Hash + Eq + Clone + Send + Sync> EvictionPolicy<K> for LruPolicy<K> {
-    fn on_access(&mut self, _key: &K) {
-        // TODO: implement reordering
+    fn on_access(&mut self, key: &K) {
+        self.move_to_back(key);
     }
 
     fn on_insert(&mut self, key: K) {
@@ -42,8 +56,8 @@ impl<K: Hash + Eq + Clone + Send + Sync> EvictionPolicy<K> for LruPolicy<K> {
     fn on_remove(&mut self, key: &K) {
         if let Some(pos) = self.positions.remove(key) {
             self.order.remove(pos);
-            for (i, k) in self.order.iter().enumerate().skip(pos) {
-                self.positions.insert(k.clone(), i);
+            for (i, existing) in self.order.iter().enumerate().skip(pos) {
+                self.positions.insert(existing.clone(), i);
             }
         }
     }
@@ -54,8 +68,8 @@ impl<K: Hash + Eq + Clone + Send + Sync> EvictionPolicy<K> for LruPolicy<K> {
         } else {
             let key = self.order.remove(0);
             self.positions.remove(&key);
-            for (i, k) in self.order.iter().enumerate() {
-                self.positions.insert(k.clone(), i);
+            for (i, existing) in self.order.iter().enumerate() {
+                self.positions.insert(existing.clone(), i);
             }
             Some(key)
         }
