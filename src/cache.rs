@@ -1,83 +1,180 @@
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use crate::entry::CacheEntry;
+use crate::error::{CacheError, CacheResult};
+use crate::policy::EvictionPolicy;
 
-/// A basic in-memory cache with configurable capacity and TTL support.
-pub struct Cache<K, V>
+/// A thread-safe, in-memory cache with TTL expiration and configurable eviction.
+///
+/// The cache uses `Arc<RwLock<...>>` internally, so cloning a `Cache`
+/// creates a new handle to the same underlying data.
+pub struct Cache<K, V, P>
 where
-    K: Hash + Eq + Clone,
-    V: Clone,
+    K: Hash + Eq + Clone + Send + Sync,
+    V: Clone + Send + Sync,
+    P: EvictionPolicy<K>,
 {
-    store: HashMap<K, CacheEntry<V>>,
+    store: Arc<RwLock<HashMap<K, CacheEntry<V>>>>,
+    policy: Arc<RwLock<P>>,
     capacity: usize,
     default_ttl: Option<Duration>,
 }
 
-impl<K, V> Cache<K, V>
+impl<K, V, P> Cache<K, V, P>
 where
-    K: Hash + Eq + Clone,
-    V: Clone,
+    K: Hash + Eq + Clone + Send + Sync,
+    V: Clone + Send + Sync,
+    P: EvictionPolicy<K>,
 {
-    /// Creates a new cache with the given maximum capacity.
-    pub fn new(capacity: usize) -> Self {
+    /// Creates a new cache with the given capacity and eviction policy.
+    pub fn new(capacity: usize, policy: P) -> Self {
         Self {
-            store: HashMap::with_capacity(capacity),
+            store: Arc::new(RwLock::new(HashMap::with_capacity(capacity))),
+            policy: Arc::new(RwLock::new(policy)),
             capacity,
             default_ttl: None,
         }
     }
 
     /// Creates a new cache with a default TTL for all entries.
-    pub fn with_default_ttl(capacity: usize, ttl: Duration) -> Self {
+    pub fn with_default_ttl(capacity: usize, policy: P, ttl: Duration) -> Self {
         Self {
-            store: HashMap::with_capacity(capacity),
+            store: Arc::new(RwLock::new(HashMap::with_capacity(capacity))),
+            policy: Arc::new(RwLock::new(policy)),
             capacity,
             default_ttl: Some(ttl),
         }
     }
 
-    /// Inserts a key-value pair with an optional TTL override.
-    pub fn insert(&mut self, key: K, value: V, ttl: Option<Duration>) -> Option<V> {
+    /// Inserts a key-value pair into the cache with an optional TTL.
+    ///
+    /// If the cache is at capacity, the eviction policy determines which
+    /// entry to remove. Returns the previous value if the key already existed.
+    pub fn insert(&self, key: K, value: V, ttl: Option<Duration>) -> CacheResult<Option<V>> {
         let effective_ttl = ttl.or(self.default_ttl);
         let entry = CacheEntry::new(value, effective_ttl);
-        self.store
-            .insert(key, entry)
-            .map(|old| old.into_value())
-    }
 
-    /// Retrieves a value, returning None if expired or missing.
-    pub fn get(&mut self, key: &K) -> Option<V> {
-        // Check expiration first
-        if let Some(entry) = self.store.get(key) {
-            if entry.is_expired() {
-                self.store.remove(key);
-                return None;
-            }
-        }
+        let mut store = self
+            .store
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
 
-        if let Some(entry) = self.store.get_mut(key) {
-            entry.touch();
-            Some(entry.value().clone())
+        let old = if let Some(old_entry) = store.remove(&key) {
+            Some(old_entry.into_value())
         } else {
+            if store.len() >= self.capacity {
+                let mut policy = self
+                    .policy
+                    .write()
+                    .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+                if let Some(evicted_key) = policy.evict() {
+                    store.remove(&evicted_key);
+                }
+            }
             None
+        };
+
+        store.insert(key.clone(), entry);
+        let mut policy = self
+            .policy
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+        policy.on_insert(key);
+
+        Ok(old)
+    }
+
+    /// Retrieves a clone of the value associated with the key.
+    ///
+    /// Returns an error if the key is not found or the entry has expired.
+    /// Expired entries are automatically removed on access.
+    pub fn get(&self, key: &K) -> CacheResult<V> {
+        let mut store = self
+            .store
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+
+        if let Some(entry) = store.get_mut(key) {
+            if entry.is_expired() {
+                store.remove(key);
+                let mut policy = self
+                    .policy
+                    .write()
+                    .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+                policy.on_remove(key);
+                return Err(CacheError::EntryExpired);
+            }
+
+            entry.touch();
+            let mut policy = self
+                .policy
+                .write()
+                .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+            policy.on_access(key);
+            Ok(entry.value().clone())
+        } else {
+            Err(CacheError::KeyNotFound)
         }
     }
 
-    /// Removes a key from the cache.
-    pub fn remove(&mut self, key: &K) -> Option<V> {
-        self.store.remove(key).map(|e| e.into_value())
+    /// Removes a key from the cache, returning the value if it existed.
+    pub fn remove(&self, key: &K) -> CacheResult<Option<V>> {
+        let mut store = self
+            .store
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+
+        let removed = store.remove(key).map(|entry| entry.into_value());
+        if removed.is_some() {
+            let mut policy = self
+                .policy
+                .write()
+                .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+            policy.on_remove(key);
+        }
+
+        Ok(removed)
     }
 
-    /// Returns the number of entries in the cache.
-    pub fn len(&self) -> usize {
-        self.store.len()
+    /// Returns the number of entries currently in the cache.
+    pub fn len(&self) -> CacheResult<usize> {
+        let store = self
+            .store
+            .read()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+        Ok(store.len())
     }
 
-    /// Returns true if the cache is empty.
-    pub fn is_empty(&self) -> bool {
-        self.store.is_empty()
+    /// Returns true if the cache contains no entries.
+    pub fn is_empty(&self) -> CacheResult<bool> {
+        Ok(self.len()? == 0)
+    }
+
+    /// Clears all entries from the cache.
+    pub fn clear(&self) -> CacheResult<()> {
+        let mut store = self
+            .store
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+        store.clear();
+        let mut policy = self
+            .policy
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+        policy.clear();
+        Ok(())
+    }
+
+    /// Returns true if the cache contains the given key.
+    pub fn contains_key(&self, key: &K) -> CacheResult<bool> {
+        let store = self
+            .store
+            .read()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+        Ok(store.contains_key(key))
     }
 
     /// Returns the maximum capacity of the cache.
@@ -85,23 +182,47 @@ where
         self.capacity
     }
 
-    /// Clears all entries from the cache.
-    pub fn clear(&mut self) {
-        self.store.clear();
-    }
-
-    /// Removes all expired entries, returning how many were removed.
-    pub fn evict_expired(&mut self) -> usize {
-        let expired_keys: Vec<K> = self
+    /// Removes all expired entries from the cache.
+    /// Returns the number of entries removed.
+    pub fn evict_expired(&self) -> CacheResult<usize> {
+        let mut store = self
             .store
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+
+        let expired_keys: Vec<K> = store
             .iter()
             .filter(|(_, entry)| entry.is_expired())
             .map(|(k, _)| k.clone())
             .collect();
+
         let count = expired_keys.len();
-        for key in expired_keys {
-            self.store.remove(&key);
+        let mut policy = self
+            .policy
+            .write()
+            .map_err(|e| CacheError::LockPoisoned(e.to_string()))?;
+
+        for key in &expired_keys {
+            store.remove(key);
+            policy.on_remove(key);
         }
-        count
+
+        Ok(count)
+    }
+}
+
+impl<K, V, P> Clone for Cache<K, V, P>
+where
+    K: Hash + Eq + Clone + Send + Sync,
+    V: Clone + Send + Sync,
+    P: EvictionPolicy<K>,
+{
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            policy: Arc::clone(&self.policy),
+            capacity: self.capacity,
+            default_ttl: self.default_ttl,
+        }
     }
 }
