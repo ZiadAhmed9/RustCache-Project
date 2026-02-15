@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::RwLock;
+use tokio::time;
 
 use crate::entry::CacheEntry;
 use crate::error::{CacheError, CacheResult};
@@ -11,7 +12,7 @@ use crate::policy::EvictionPolicy;
 
 /// An async-ready, in-memory cache backed by `tokio::sync::RwLock`.
 ///
-/// Suitable for use in async contexts where blocking locks are undesirable.
+/// Supports background cleanup of expired entries via a spawned tokio task.
 pub struct AsyncCache<K, V, P>
 where
     K: Hash + Eq + Clone + Send + Sync,
@@ -121,6 +122,35 @@ where
         store.clear();
         let mut policy = self.policy.write().await;
         policy.clear();
+    }
+
+    /// Spawns a background task that periodically cleans up expired entries.
+    ///
+    /// Returns a `JoinHandle` that can be used to abort the cleanup task.
+    pub fn spawn_cleanup_task(&self, interval: Duration) -> tokio::task::JoinHandle<()> {
+        let store = Arc::clone(&self.store);
+        let policy = Arc::clone(&self.policy);
+
+        tokio::spawn(async move {
+            let mut ticker = time::interval(interval);
+            loop {
+                ticker.tick().await;
+                let mut store = store.write().await;
+                let expired_keys: Vec<K> = store
+                    .iter()
+                    .filter(|(_, entry)| entry.is_expired())
+                    .map(|(k, _)| k.clone())
+                    .collect();
+
+                if !expired_keys.is_empty() {
+                    let mut policy = policy.write().await;
+                    for key in &expired_keys {
+                        store.remove(key);
+                        policy.on_remove(key);
+                    }
+                }
+            }
+        })
     }
 }
 
