@@ -6,3 +6,4 @@ pub mod cache;
 pub mod entry;
 pub mod error;
 pub mod policy;
+pub mod stats;
