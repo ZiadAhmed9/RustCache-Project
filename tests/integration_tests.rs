@@ -115,3 +115,43 @@ fn test_evict_expired() {
     assert_eq!(cache.len().unwrap(), 1);
     assert_eq!(cache.get(&"keep".to_string()).unwrap(), 3);
 }
+
+#[test]
+fn test_hit_rate_statistics() {
+    let cache = CacheBuilder::new()
+        .capacity(10)
+        .build::<String, i32, LruPolicy<String>>(LruPolicy::new())
+        .unwrap();
+
+    cache.insert("a".to_string(), 1, None).unwrap();
+
+    // 3 hits
+    for _ in 0..3 {
+        let _ = cache.get(&"a".to_string());
+    }
+    // 1 miss
+    let _ = cache.get(&"b".to_string());
+
+    let hit_rate = cache.stats().hit_rate();
+    assert!((hit_rate - 0.75).abs() < f64::EPSILON);
+}
+
+#[test]
+fn test_entries_iterator() {
+    let cache = CacheBuilder::new()
+        .capacity(10)
+        .build::<String, i32, LruPolicy<String>>(LruPolicy::new())
+        .unwrap();
+
+    cache.insert("a".to_string(), 1, None).unwrap();
+    cache.insert("b".to_string(), 2, None).unwrap();
+    cache.insert("c".to_string(), 3, None).unwrap();
+
+    let mut entries = cache.entries().unwrap();
+    entries.sort_by_key(|(k, _)| k.clone());
+
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0], ("a".to_string(), 1));
+    assert_eq!(entries[1], ("b".to_string(), 2));
+    assert_eq!(entries[2], ("c".to_string(), 3));
+}
