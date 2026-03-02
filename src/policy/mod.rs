@@ -1,3 +1,4 @@
+pub mod lfu;
 pub mod lru;
 
 use std::hash::Hash;
@@ -5,7 +6,12 @@ use std::hash::Hash;
 /// Trait for implementing cache eviction policies.
 ///
 /// Eviction policies determine which entries to remove when the cache
-/// reaches its capacity limit.
+/// reaches its capacity limit. Implement this trait to create custom
+/// eviction strategies.
+///
+/// # Type Parameters
+///
+/// * `K` - The key type, must be hashable, comparable, and cloneable.
 pub trait EvictionPolicy<K: Hash + Eq + Clone>: Send + Sync {
     /// Called when an existing key is accessed (cache hit).
     fn on_access(&mut self, key: &K);
@@ -16,7 +22,7 @@ pub trait EvictionPolicy<K: Hash + Eq + Clone>: Send + Sync {
     /// Called when a key is removed from the cache.
     fn on_remove(&mut self, key: &K);
 
-    /// Selects and returns the next key to evict.
+    /// Selects and returns the next key to evict, or `None` if empty.
     fn evict(&mut self) -> Option<K>;
 
     /// Clears all tracking data.

@@ -1,4 +1,5 @@
 use rustcache::builder::CacheBuilder;
+use rustcache::policy::lfu::LfuPolicy;
 use rustcache::policy::lru::LruPolicy;
 use std::sync::Arc;
 use std::thread;
@@ -124,12 +125,9 @@ fn test_hit_rate_statistics() {
         .unwrap();
 
     cache.insert("a".to_string(), 1, None).unwrap();
-
-    // 3 hits
     for _ in 0..3 {
         let _ = cache.get(&"a".to_string());
     }
-    // 1 miss
     let _ = cache.get(&"b".to_string());
 
     let hit_rate = cache.stats().hit_rate();
@@ -154,4 +152,31 @@ fn test_entries_iterator() {
     assert_eq!(entries[0], ("a".to_string(), 1));
     assert_eq!(entries[1], ("b".to_string(), 2));
     assert_eq!(entries[2], ("c".to_string(), 3));
+}
+
+#[test]
+fn test_lfu_eviction() {
+    let cache = CacheBuilder::new()
+        .capacity(3)
+        .build::<String, i32, LfuPolicy<String>>(LfuPolicy::new())
+        .unwrap();
+
+    cache.insert("a".to_string(), 1, None).unwrap();
+    cache.insert("b".to_string(), 2, None).unwrap();
+    cache.insert("c".to_string(), 3, None).unwrap();
+
+    // Access "a" and "c" frequently
+    for _ in 0..5 {
+        let _ = cache.get(&"a".to_string());
+        let _ = cache.get(&"c".to_string());
+    }
+    let _ = cache.get(&"b".to_string());
+
+    // Should evict "b" (least frequently used)
+    cache.insert("d".to_string(), 4, None).unwrap();
+
+    assert!(cache.get(&"b".to_string()).is_err());
+    assert_eq!(cache.get(&"a".to_string()).unwrap(), 1);
+    assert_eq!(cache.get(&"c".to_string()).unwrap(), 3);
+    assert_eq!(cache.get(&"d".to_string()).unwrap(), 4);
 }
