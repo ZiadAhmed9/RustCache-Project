@@ -17,7 +17,7 @@ use crate::policy::EvictionPolicy;
 /// let cache = CacheBuilder::new()
 ///     .capacity(1000)
 ///     .default_ttl(Duration::from_secs(300))
-///     .build(LruPolicy::new())
+///     .build::<String, String, LruPolicy<String>>(LruPolicy::new())
 ///     .unwrap();
 /// ```
 pub struct CacheBuilder {
