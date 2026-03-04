@@ -1,7 +1,5 @@
 # RustCache
 
-[![CI](https://github.com/username/rustcache/actions/workflows/ci.yml/badge.svg)](https://github.com/username/rustcache/actions/workflows/ci.yml)
-
 A high-performance, thread-safe, in-memory caching library for Rust.
 
 ## Features
