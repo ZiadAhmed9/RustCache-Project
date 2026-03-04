@@ -18,7 +18,7 @@ Add `rustcache` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rustcache = { git = ""https://github.com/username/rustcache"" }
+rustcache = { git = ""[https://github.com/ZiadAhmed9/RustCache-Project/]"" }
 ```
 
 ### Synchronous API
