@@ -5,12 +5,12 @@ A high-performance, thread-safe, in-memory caching library for Rust.
 ## Features
 
 - **Generic** Cache any `Clone` type with any `Hash + Eq` key
-- **TTL Expiration** â€” Automatic time-based entry expiration
-- **Eviction Policies** â€” Pluggable LRU and LFU eviction strategies
-- **Thread-Safe** â€” Safe concurrent access via `Arc` and `RwLock`
-- **Async Support** â€” Tokio-based async API with background cleanup
-- **Builder Pattern** â€” Ergonomic cache configuration
-- **Statistics** â€” Track hits, misses, evictions, and more
+- **TTL Expiration** Automatic time-based entry expiration
+- **Eviction Policies** Pluggable LRU and LFU eviction strategies
+- **Thread-Safe** Safe concurrent access via `Arc` and `RwLock`
+- **Async Support** Tokio-based async API with background cleanup
+- **Builder Pattern** Ergonomic cache configuration
+- **Statistics** Track hits, misses, evictions, and more
 
 ## Quick Start
 
